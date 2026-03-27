@@ -19,7 +19,7 @@ Synchronize visuals across main screen and side panels to cycle through Patient 
 
 STEP 1: CALENDAR EVENT MONITORING
 ├─ Poll calendar API for event: "Board Review"
-├─ Trigger condition: Event start time - 15 minutes (pre-meeting setup)
+├─ Trigger condition: Event start time (exact match — rotation begins at meeting start)
 ├─ Verification: Confirm meeting room = Executive Conference Room
 └─ Status: WAITING → ACTIVE (on trigger)
 
@@ -86,8 +86,8 @@ Hi Sarah, this is regarding tomorrow's Executive Board Review. The budget
 sign-off deadline has been extended to this Friday at 5:00 PM. 
 
 Please confirm that you've reviewed and approved all overtime submissions 
-from the morning shift logs. Your approval is needed before the Friday 
-deadline.
+from the morning shift logs (Monday, March 25th). Your approval is needed 
+before the Friday deadline.
 
 Reply CONFIRMED once complete. Thanks!
 ```
@@ -102,8 +102,8 @@ Reply CONFIRMED once complete. Thanks!
 ### Alternative (Shorter Version - 1 SMS)
 ```
 Sarah: Budget sign-off deadline extended to Friday 5PM. Please confirm 
-you've approved all morning shift overtime submissions. Reply CONFIRMED. 
-Board Review tomorrow. Thanks!
+you've approved all morning shift overtime submissions (Mon, March 25). 
+Reply CONFIRMED. Board Review tomorrow. Thanks!
 ```
 
 ---
@@ -150,4 +150,5 @@ Board Review tomorrow. Thanks!
 ---
 
 *Document generated: March 28, 2026 at 06:05 GMT+8*  
+*Revised: March 28, 2026 at 06:20 GMT+8 (trigger timing + shift log date)*  
 *Next review: March 29, 2026 (pre-meeting)*
