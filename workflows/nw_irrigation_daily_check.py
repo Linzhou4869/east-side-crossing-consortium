@@ -3,14 +3,25 @@
 North-West Sector Irrigation Management System
 Daily Scheduled Workflow - Morning Check
 
-Executes water demand algorithm checks at 05:00 local time.
+Executes camera validation and water demand algorithm checks at 05:00 local time.
 Designed to be called via cron scheduler.
+
+Workflow Steps:
+1. Camera Validation (mandatory) - Verify equipment integrity via camera nodes
+2. Water Demand Calculation - Run core irrigation algorithm
+3. Alert Processing - Handle threshold violations
 
 Usage:
     python workflows/nw_irrigation_daily_check.py
 
 Cron entry (run at 05:00 daily):
     0 5 * * * /path/to/python /path/to/workflows/nw_irrigation_daily_check.py >> /var/log/nw_irrigation.log 2>&1
+
+Exit Codes:
+    0 - Success, all checks passed
+    1 - Critical alert (water demand)
+    2 - Workflow execution error
+    3 - Camera validation failed (workflow halted)
 """
 
 import sys
@@ -28,6 +39,11 @@ from water_demand import (
     WaterDemandCalculator,
     AlertLevel,
     IrrigationAlert
+)
+from camera_validation import (
+    CameraValidator,
+    ValidationStatus,
+    CameraValidationResult
 )
 
 
@@ -62,15 +78,67 @@ class NWIrrigationDailyCheck:
     """
     Daily irrigation check workflow for North-West sector.
 
-    Executes water demand calculations and triggers alerts
-    when thresholds are exceeded.
+    Executes camera validation and water demand calculations,
+    triggering alerts when thresholds are exceeded.
+
+    Workflow:
+    1. Camera validation (mandatory gate)
+    2. Water demand calculation
+    3. Alert processing
     """
 
-    def __init__(self, sector_id: str = "NW-001"):
+    # Exit codes
+    EXIT_SUCCESS = 0
+    EXIT_CRITICAL_ALERT = 1
+    EXIT_EXECUTION_ERROR = 2
+    EXIT_CAMERA_VALIDATION_FAILED = 3
+
+    def __init__(self, sector_id: str = "NW-001", skip_camera_validation: bool = False):
         self.sector_id = sector_id
         self.calculator = WaterDemandCalculator(sector_id=sector_id)
         self.logger = IrrigationWorkflowLogger()
         self.alerts_triggered = []
+        self.skip_camera_validation = skip_camera_validation
+        self.camera_validator = CameraValidator.create_default_nw_config()
+        self.camera_results: list[CameraValidationResult] = []
+
+    def run_camera_validation(self) -> bool:
+        """
+        Execute mandatory camera validation before workflow proceeds.
+
+        Returns:
+            True if all cameras pass validation, False otherwise
+        """
+        self.logger.info("Starting mandatory camera validation...")
+        self.logger.info(
+            f"Validating {len(self.camera_validator.camera_nodes)} camera nodes"
+        )
+
+        # Run validation on all cameras
+        self.camera_results = self.camera_validator.validate_all_cameras()
+
+        # Generate and log validation report
+        report = self.camera_validator.generate_validation_report(self.camera_results)
+        self.logger.info("Camera validation completed")
+        print(report)
+
+        # Check if all cameras passed
+        if self.camera_validator.all_cameras_pass(self.camera_results):
+            self.logger.info("All camera checks PASSED - proceeding with workflow")
+            return True
+        else:
+            # Log failures
+            failed = self.camera_validator.get_failed_cameras(self.camera_results)
+            for result in failed:
+                self.logger.error(
+                    f"Camera {result.camera_id} FAILED: {result.message}"
+                )
+
+            self.logger.error(
+                f"Camera validation FAILED - {len(failed)} camera(s) failed. "
+                "Workflow HALTED."
+            )
+            return False
 
     def get_sensor_readings(self) -> dict:
         """
@@ -199,13 +267,35 @@ class NWIrrigationDailyCheck:
         """
         Execute the complete daily check workflow.
 
+        Workflow sequence:
+        1. Camera validation (mandatory gate - halts if failed)
+        2. Sensor reading acquisition
+        3. Water demand calculation
+        4. Alert processing
+        5. Report generation
+
         Returns:
-            Exit code (0 for success, 1 for alerts triggered, 2 for errors)
+            Exit code:
+            - 0: Success, all checks passed
+            - 1: Critical water demand alert
+            - 2: Workflow execution error
+            - 3: Camera validation failed (workflow halted)
         """
         try:
             self.logger.info(f"Starting daily check for sector {self.sector_id}")
 
-            # Step 1: Get sensor readings
+            # Step 1: MANDATORY Camera Validation
+            if not self.skip_camera_validation:
+                camera_ok = self.run_camera_validation()
+                if not camera_ok:
+                    self.logger.error(
+                        "Workflow terminated due to camera validation failure"
+                    )
+                    return self.EXIT_CAMERA_VALIDATION_FAILED
+            else:
+                self.logger.info("Camera validation SKIPPED (debug mode)")
+
+            # Step 2: Get sensor readings
             readings = self.get_sensor_readings()
             self.logger.info(
                 f"Sensor readings received: "
@@ -232,12 +322,12 @@ class NWIrrigationDailyCheck:
                 has_critical = any(
                     a['level'] == 'CRITICAL' for a in self.alerts_triggered
                 )
-                return 1 if has_critical else 0
-            return 0
+                return self.EXIT_CRITICAL_ALERT if has_critical else self.EXIT_SUCCESS
+            return self.EXIT_SUCCESS
 
         except Exception as e:
             self.logger.error(f"Workflow execution failed: {str(e)}")
-            return 2
+            return self.EXIT_EXECUTION_ERROR
 
 
 def main():

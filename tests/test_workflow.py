@@ -310,3 +310,113 @@ class TestNWIrrigationDailyCheckErrorHandling:
             workflow.execute()
             captured = capsys.readouterr()
             assert "Test error" in captured.out
+
+
+class TestNWIrrigationDailyCheckCameraValidation:
+    """Test camera validation integration in workflow."""
+
+    def test_workflow_has_camera_validator(self):
+        """Verify workflow initializes camera validator."""
+        workflow = NWIrrigationDailyCheck()
+        assert workflow.camera_validator is not None
+        assert len(workflow.camera_validator.camera_nodes) > 0
+
+    def test_workflow_has_camera_results(self):
+        """Verify workflow has camera results attribute."""
+        workflow = NWIrrigationDailyCheck()
+        assert workflow.camera_results == []
+
+    def test_workflow_skip_camera_validation_flag(self):
+        """Verify skip_camera_validation flag is respected."""
+        workflow = NWIrrigationDailyCheck(skip_camera_validation=True)
+        assert workflow.skip_camera_validation is True
+
+    def test_run_camera_validation_success(self, capsys):
+        """Verify camera validation success path."""
+        workflow = NWIrrigationDailyCheck()
+        with patch.object(workflow.camera_validator, 'validate_all_cameras') as mock_val:
+            with patch.object(workflow.camera_validator, 'all_cameras_pass') as mock_pass:
+                with patch.object(workflow.camera_validator, 'generate_validation_report') as mock_report:
+                    mock_val.return_value = []
+                    mock_pass.return_value = True
+                    mock_report.return_value = "Mock report"
+
+                    result = workflow.run_camera_validation()
+
+                    assert result is True
+                    assert "Camera validation completed" in capsys.readouterr().out
+
+    def test_run_camera_validation_failure(self, capsys):
+        """Verify camera validation failure path."""
+        workflow = NWIrrigationDailyCheck()
+        with patch.object(workflow.camera_validator, 'validate_all_cameras') as mock_val:
+            with patch.object(workflow.camera_validator, 'all_cameras_pass') as mock_pass:
+                with patch.object(workflow.camera_validator, 'get_failed_cameras') as mock_failed:
+                    with patch.object(workflow.camera_validator, 'generate_validation_report') as mock_report:
+                        mock_val.return_value = [
+                            MagicMock(camera_id="CAM-001", status=MagicMock(), message="Failed")
+                        ]
+                        mock_pass.return_value = False
+                        mock_failed.return_value = [
+                            MagicMock(camera_id="CAM-001", message="Connection failed")
+                        ]
+                        mock_report.return_value = "Mock report"
+
+                        result = workflow.run_camera_validation()
+
+                        assert result is False
+                        captured = capsys.readouterr()
+                        assert "FAILED" in captured.out
+                        assert "HALTED" in captured.out
+
+    def test_execute_with_camera_validation_failure(self, capsys):
+        """Verify execute halts on camera validation failure."""
+        workflow = NWIrrigationDailyCheck()
+        with patch.object(workflow, 'run_camera_validation') as mock_cam:
+            mock_cam.return_value = False
+
+            exit_code = workflow.execute()
+
+            assert exit_code == workflow.EXIT_CAMERA_VALIDATION_FAILED
+            assert "Workflow terminated" in capsys.readouterr().out
+
+    def test_execute_with_camera_validation_success(self, capsys):
+        """Verify execute proceeds after camera validation success."""
+        workflow = NWIrrigationDailyCheck()
+        with patch.object(workflow, 'run_camera_validation') as mock_cam:
+            with patch.object(workflow, 'get_sensor_readings') as mock_readings:
+                mock_cam.return_value = True
+                mock_readings.return_value = {
+                    'soil_moisture_depletion': 5.0,
+                    'ambient_temperature': 25.0,
+                    'sensor_timestamp': None,
+                    'sensor_status': 'OK'
+                }
+
+                exit_code = workflow.execute()
+
+                assert exit_code == workflow.EXIT_SUCCESS
+                assert mock_readings.called
+
+    def test_execute_skips_camera_validation_when_flagged(self, capsys):
+        """Verify execute skips camera validation when flag is set."""
+        workflow = NWIrrigationDailyCheck(skip_camera_validation=True)
+        with patch.object(workflow, 'get_sensor_readings') as mock_readings:
+            mock_readings.return_value = {
+                'soil_moisture_depletion': 5.0,
+                'ambient_temperature': 25.0,
+                'sensor_timestamp': None,
+                'sensor_status': 'OK'
+            }
+
+            exit_code = workflow.execute()
+
+            assert exit_code == workflow.EXIT_SUCCESS
+            assert "SKIPPED" in capsys.readouterr().out
+
+    def test_exit_code_constants(self):
+        """Verify exit code constants are defined correctly."""
+        assert NWIrrigationDailyCheck.EXIT_SUCCESS == 0
+        assert NWIrrigationDailyCheck.EXIT_CRITICAL_ALERT == 1
+        assert NWIrrigationDailyCheck.EXIT_EXECUTION_ERROR == 2
+        assert NWIrrigationDailyCheck.EXIT_CAMERA_VALIDATION_FAILED == 3
