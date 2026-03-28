@@ -45,6 +45,12 @@ from camera_validation import (
     ValidationStatus,
     CameraValidationResult
 )
+from reporting import (
+    ReportGenerator,
+    ReportData,
+    ReportFormat,
+    SystemStatus
+)
 
 
 class IrrigationWorkflowLogger:
@@ -101,6 +107,51 @@ class NWIrrigationDailyCheck:
         self.skip_camera_validation = skip_camera_validation
         self.camera_validator = CameraValidator.create_default_nw_config()
         self.camera_results: list[CameraValidationResult] = []
+        self.report_generator = ReportGenerator()
+        self.water_demand_results: dict = {}
+        self.execution_timestamp = datetime.now()
+
+    def generate_workflow_report(self) -> str:
+        """
+        Generate comprehensive workflow execution report.
+
+        Returns:
+            Path to saved report file
+        """
+        self.logger.info("Generating workflow execution report...")
+
+        # Convert camera results to dict format for report
+        camera_results_dict = []
+        for result in self.camera_results:
+            camera_results_dict.append({
+                'camera_id': result.camera_id,
+                'status': result.status.name,
+                'frame_quality': result.frame_quality,
+                'equipment_status': result.equipment_status,
+                'message': result.message
+            })
+
+        # Determine if camera validation passed
+        camera_passed = self.camera_validator.all_cameras_pass(self.camera_results)
+
+        # Create report data
+        report_data = self.report_generator.create_report_from_workflow(
+            sector_id=self.sector_id,
+            execution_timestamp=self.execution_timestamp,
+            camera_results=camera_results_dict,
+            water_demand_results=self.water_demand_results,
+            alerts_triggered=self.alerts_triggered,
+            camera_passed=camera_passed
+        )
+
+        # Save reports in multiple formats
+        md_path = self.report_generator.save_report(report_data, format=ReportFormat.MARKDOWN)
+        json_path = self.report_generator.save_report(report_data, format=ReportFormat.JSON)
+
+        self.logger.info(f"Markdown report saved: {md_path}")
+        self.logger.info(f"JSON report saved: {json_path}")
+
+        return str(md_path)
 
     def run_camera_validation(self) -> bool:
         """
@@ -291,6 +342,9 @@ class NWIrrigationDailyCheck:
                     self.logger.error(
                         "Workflow terminated due to camera validation failure"
                     )
+                    # Generate report even on failure
+                    self.water_demand_results = {}
+                    self.generate_workflow_report()
                     return self.EXIT_CAMERA_VALIDATION_FAILED
             else:
                 self.logger.info("Camera validation SKIPPED (debug mode)")
@@ -303,19 +357,24 @@ class NWIrrigationDailyCheck:
                 f"temp={readings['ambient_temperature']:.2f} °C"
             )
 
-            # Step 2: Run water demand calculation
+            # Step 3: Run water demand calculation
             result = self.run_water_demand_check(readings)
+            self.water_demand_results = result
             self.logger.info(
                 f"Water demand calculated: {result['water_demand']:.2f} units"
             )
 
-            # Step 3: Process any triggered alerts
+            # Step 4: Process any triggered alerts
             self.process_alerts(result)
 
-            # Step 4: Generate and log report
-            report = self.generate_report(readings, result)
+            # Step 5: Generate and log console report
+            console_report = self.generate_report(readings, result)
             self.logger.info("Daily check completed")
-            print(report)
+            print(console_report)
+
+            # Step 6: Generate and save comprehensive report
+            report_path = self.generate_workflow_report()
+            self.logger.info(f"Comprehensive report saved: {report_path}")
 
             # Return appropriate exit code
             if self.alerts_triggered:
